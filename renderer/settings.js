@@ -164,6 +164,51 @@ document.querySelectorAll('section:not(.nofold) > h2').forEach(h => {
   document.querySelectorAll('#theme button').forEach(b => b.onclick = () => save({ theme: b.dataset.v }));
   $('#login').onchange = e => save({ launchAtLogin: e.target.checked });
   if ($('#uninstall')) $('#uninstall').onclick = () => api.invoke('uninstall').catch(() => {});
+  // App reinstaller (winget): scan & save your apps, then reinstall the ticked ones on a fresh PC
+  (() => {
+    const scan = $('#appsScan'), list = $('#appsList'), install = $('#appsInstall'),
+      status = $('#appsStatus'), prog = $('#appsProg'), allBtn = $('#appsAll'), noneBtn = $('#appsNone');
+    if (!scan || !list || !install) return;
+    let apps = [];
+    const render = () => {
+      list.innerHTML = '';
+      if (allBtn) allBtn.hidden = noneBtn.hidden = apps.length === 0;
+      install.disabled = apps.length === 0;
+      apps.forEach((id, i) => {
+        const row = document.createElement('label');
+        row.className = 'row'; row.style.cssText = 'min-height:30px;gap:8px;cursor:pointer';
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.i = i;
+        const span = document.createElement('span'); span.className = 'grow'; span.textContent = id;
+        span.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px';
+        row.append(cb, span); list.appendChild(row);
+      });
+    };
+    const checkedIds = () => [...list.querySelectorAll('input:checked')].map(cb => apps[+cb.dataset.i]).filter(Boolean);
+    api.invoke('apps-saved').then(r => {
+      if (r && Array.isArray(r.apps) && r.apps.length) { apps = r.apps; render(); status.textContent = `${apps.length} saved${r.saved ? ' · ' + new Date(r.saved).toLocaleDateString() : ''}`; }
+    }).catch(() => {});
+    scan.onclick = async () => {
+      scan.disabled = true; status.textContent = 'Scanning…';
+      try {
+        const r = await api.invoke('apps-scan');
+        if (r && r.ok) { apps = r.apps; render(); status.textContent = `${apps.length} apps found and saved`; }
+        else { status.textContent = (r && r.error) || 'Scan failed'; }
+      } catch { status.textContent = 'Scan failed'; }
+      scan.disabled = false;
+    };
+    if (allBtn) allBtn.onclick = () => list.querySelectorAll('input').forEach(cb => (cb.checked = true));
+    if (noneBtn) noneBtn.onclick = () => list.querySelectorAll('input').forEach(cb => (cb.checked = false));
+    install.onclick = () => {
+      const ids = checkedIds(); if (!ids.length) return;
+      install.disabled = true; scan.disabled = true; prog.textContent = `Installing 0/${ids.length}…`;
+      api.send('apps-install', ids);
+    };
+    api.on('apps-progress', p => {
+      if (!p) return;
+      if (p.phase === 'installing') prog.textContent = `Installing ${p.done + p.failed + 1}/${p.total}: ${p.id}…`;
+      else if (p.phase === 'done') { prog.textContent = `Done — ${p.done} installed${p.failed ? ', ' + p.failed + ' failed' : ''}.`; install.disabled = false; scan.disabled = false; }
+    });
+  })();
   $('#msgAll').onchange = e => save({ messageAllApps: e.target.checked });
   $('#ovShow').onchange = e => save({ overlay: { ...(S.overlay || {}), show: e.target.checked } });
   $('#ovTab').onchange = e => save({ overlay: { ...(S.overlay || {}), onTab: e.target.checked } });

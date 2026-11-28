@@ -1172,6 +1172,87 @@ ipcMain.handle('uninstall', async () => {
   else shell.openExternal('ms-settings:appsfeatures');
   return { ok: true };
 });
+
+// ---------------------------------------------------------------- App reinstaller (winget)
+// Export the apps you have now to a list you keep, then reinstall them (minus what you untick)
+// on a fresh Windows. Uses Windows' winget; only apps winget knows about are covered.
+const appsListFile = () => path.join(app.getPath('documents'), 'notch-apps.json');
+const appsBackupFile = () => path.join(app.getPath('userData'), 'apps.json');
+let appsBusy = false;
+
+function runWinget(args) {
+  return new Promise(resolve => {
+    let out = '', err = '', child;
+    try { child = spawn('winget', args, { windowsHide: true }); }
+    catch (e) { return resolve({ code: -1, out: '', err: String((e && e.message) || e) }); }
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', e => resolve({ code: -1, out, err: String((e && e.message) || e) }));
+    child.on('exit', code => resolve({ code, out, err }));
+  });
+}
+
+function parseWingetExport(text) {
+  try {
+    const j = JSON.parse(text);
+    const ids = [];
+    for (const s of (j.Sources || [])) for (const p of (s.Packages || [])) if (p && p.PackageIdentifier) ids.push(String(p.PackageIdentifier));
+    return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+  } catch { return []; }
+}
+
+function saveAppsList(apps) {
+  const body = JSON.stringify({ saved: new Date().toISOString(), apps }, null, 2);
+  let where = null;
+  try { fs.writeFileSync(appsListFile(), body); where = appsListFile(); } catch { /* documents may be redirected */ }
+  try { fs.writeFileSync(appsBackupFile(), body); } catch { /* ignore */ }
+  return where;
+}
+
+// Scan installed apps with winget, save the list, return it.
+ipcMain.handle('apps-scan', async () => {
+  if (process.platform !== 'win32') return { ok: false, error: 'This only works on Windows.', apps: [] };
+  const tmp = path.join(app.getPath('temp'), `notch-apps-${Date.now()}.json`);
+  const r = await runWinget(['export', '-o', tmp, '--accept-source-agreements']);
+  let apps = [];
+  try { apps = parseWingetExport(fs.readFileSync(tmp, 'utf8')); } catch { /* file may be missing */ }
+  try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+  if (!apps.length) {
+    if (r.code === -1) return { ok: false, error: 'winget was not found on this PC (needs Windows 10/11 App Installer).', apps: [] };
+    return { ok: false, error: 'winget returned no apps it can reinstall.', apps: [] };
+  }
+  const where = saveAppsList(apps);
+  return { ok: true, apps, where };
+});
+
+// Load a previously saved list (Documents first, then the app's own backup) — for a fresh PC.
+ipcMain.handle('apps-saved', () => {
+  for (const f of [appsListFile(), appsBackupFile()]) {
+    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); if (j && Array.isArray(j.apps) && j.apps.length) return { apps: j.apps, saved: j.saved || null, from: f }; } catch { /* next */ }
+  }
+  return { apps: [], saved: null };
+});
+
+// Install the chosen apps one by one, reporting progress to the settings window.
+ipcMain.on('apps-install', async (_e, ids) => {
+  if (process.platform !== 'win32' || appsBusy || !Array.isArray(ids)) return;
+  const list = ids.filter(id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9.+_-]*$/.test(id));
+  if (!list.length) return;
+  appsBusy = true;
+  broadcast('apps-progress', { phase: 'start', total: list.length });
+  let done = 0, failed = 0;
+  const failures = [];
+  for (const id of list) {
+    broadcast('apps-progress', { phase: 'installing', id, done, failed, total: list.length });
+    const r = await runWinget(['install', '--id', id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements']);
+    if (r.code === 0) done++; else { failed++; failures.push(id); }
+    broadcast('apps-progress', { phase: 'item', id, ok: r.code === 0, done, failed, total: list.length });
+  }
+  appsBusy = false;
+  broadcast('apps-progress', { phase: 'done', done, failed, total: list.length, failures });
+});
+
 ipcMain.handle('get-update', () => ({ ...update, current: app.getVersion(), packaged: app.isPackaged }));
 ipcMain.on('check-updates', () => checkForUpdates(true));
 ipcMain.on('install-update', () => installUpdate());
