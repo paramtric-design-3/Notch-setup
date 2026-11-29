@@ -43,6 +43,12 @@ const DEFAULT_SETTINGS = {
   peeks: { apps: false, power: true },
   taskbar: 'off',               // see-through taskbar: 'off' | 'clear' | 'blur' | 'acrylic'
   overlay: { show: true, place: 'minimap', onTab: true },   // in-game item overlay: 'minimap' | 'top' | 'left'; onTab: only while Tab is held
+  assistant: {                  // agentic file helper: any OpenAI-compatible endpoint (local Ollama or a cloud key)
+    baseUrl: 'http://localhost:11434/v1',
+    apiKey: '',
+    model: '',
+    rules: 'You are Notch, a careful, tidy assistant that helps organise files. Keep things neat and predictable. Explore with list_dir before you change anything, use absolute paths, and keep replies short.',
+  },
   schema: 2,
   tiles: [
     { id: 'music', show: true, size: 3 },
@@ -63,7 +69,7 @@ function loadSettings() {
   settingsPath = path.join(app.getPath('userData'), 'settings.json');
   try {
     const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    settings = { ...settings, ...saved, peeks: { ...settings.peeks, ...(saved.peeks || {}) }, overlay: { ...settings.overlay, ...(saved.overlay || {}) }, todo: { ...settings.todo, ...(saved.todo || {}) } };
+    settings = { ...settings, ...saved, peeks: { ...settings.peeks, ...(saved.peeks || {}) }, overlay: { ...settings.overlay, ...(saved.overlay || {}) }, todo: { ...settings.todo, ...(saved.todo || {}) }, assistant: { ...settings.assistant, ...(saved.assistant || {}) } };
     if (settings.theme !== 'white' && settings.theme !== 'dark') settings.theme = 'dark';   // only EVE / WALL-E
     // keep any tile added in a newer version
     const ids = new Set(settings.tiles.map(t => t.id));
@@ -114,6 +120,7 @@ function applySettings(next, { fromSettingsWindow = false } = {}) {
 // ---------------------------------------------------------------- windows
 let island = null;
 let settingsWin = null;
+let assistantWin = null;
 let tray = null;
 let islandOpen = false;
 
@@ -266,6 +273,22 @@ function openSettings() {
   settingsWin.on('closed', () => { settingsWin = null; });
 }
 
+function openAssistant() {
+  if (assistantWin && !assistantWin.isDestroyed()) { assistantWin.show(); assistantWin.focus(); return; }
+  assistantWin = new BrowserWindow({
+    width: 460, height: 640, minWidth: 360, minHeight: 420,
+    title: appName() + ' assistant',
+    backgroundColor: themeChrome().bg,
+    autoHideMenuBar: true,
+    icon: windowIcon(),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  assistantWin.setMenu(null);
+  try { const ch = themeChrome(); nativeDrag.titleBar(assistantWin.getNativeWindowHandle(), themeIsDark(), ch.bg, ch.fg); } catch { /* older Windows */ }
+  assistantWin.loadFile(path.join(__dirname, 'renderer', 'assistant.html'));
+  assistantWin.on('closed', () => { assistantWin = null; });
+}
+
 // The settings window's title bar follows WALL-E's theme (White = light bar, Dark = dark bar).
 function colorSettingsBar() {
   if (!settingsWin || settingsWin.isDestroyed()) return;
@@ -274,7 +297,7 @@ function colorSettingsBar() {
   settingsWin.setBackgroundColor(ch.bg);
 }
 function broadcast(channel, data) {
-  for (const w of [island, settingsWin]) {
+  for (const w of [island, settingsWin, assistantWin]) {
     if (w && !w.isDestroyed()) w.webContents.send(channel, data);
   }
 }
@@ -455,6 +478,7 @@ function buildTrayMenu() {
     { label: 'Launch at login', type: 'checkbox', checked: !!settings.launchAtLogin, click: () => applySettings({ launchAtLogin: !settings.launchAtLogin }) },
     { type: 'separator' },
     updateMenuItem(),
+    { label: 'Assistant…', click: openAssistant },
     { label: 'Settings…', click: openSettings },
     { label: 'Quit', click: () => app.quit() },
   ]);
@@ -1251,6 +1275,100 @@ ipcMain.on('apps-install', async (_e, ids) => {
   }
   appsBusy = false;
   broadcast('apps-progress', { phase: 'done', done, failed, total: list.length, failures });
+});
+
+// ---------------------------------------------------------------- Assistant (agentic file helper)
+// A small tool-using agent: it talks to any OpenAI-compatible endpoint (local Ollama or a cloud key),
+// can look through folders and propose file changes, and waits for your approval before touching anything.
+ipcMain.on('open-assistant', openAssistant);
+
+const ASSIST_MAX_STEPS = 10;
+const assistApprovals = new Map();
+ipcMain.on('assistant-approval', (_e, d) => { const r = d && assistApprovals.get(d.id); if (r) { assistApprovals.delete(d.id); r(!!d.ok); } });
+function assistAsk(action) {
+  return new Promise(resolve => {
+    const id = Math.random().toString(36).slice(2);
+    assistApprovals.set(id, resolve);
+    broadcast('assistant-msg', { kind: 'approve', id, action });
+    setTimeout(() => { if (assistApprovals.has(id)) { assistApprovals.delete(id); resolve(false); } }, 180000);
+  });
+}
+const ASSIST_TOOLS = [
+  { type: 'function', function: { name: 'list_dir', description: 'List files and folders in an absolute directory path.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'make_dir', description: 'Create a folder (and parents). Asks the user to approve.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'move', description: 'Move or rename a file/folder from one absolute path to another. Asks the user to approve.', parameters: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] } } },
+  { type: 'function', function: { name: 'trash', description: 'Send a file/folder to the Recycle Bin (recoverable). Asks the user to approve.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+];
+async function assistRunTool(name, args) {
+  try {
+    if (name === 'list_dir') {
+      const list = fs.readdirSync(args.path, { withFileTypes: true }).slice(0, 500).map(d => ({ name: d.name, dir: d.isDirectory() }));
+      return { ok: true, result: list };
+    }
+    if (name === 'make_dir') {
+      if (!(await assistAsk({ type: 'make_dir', path: args.path }))) return { ok: false, result: 'denied by user' };
+      fs.mkdirSync(args.path, { recursive: true }); return { ok: true, result: 'created' };
+    }
+    if (name === 'move') {
+      if (!(await assistAsk({ type: 'move', from: args.from, to: args.to }))) return { ok: false, result: 'denied by user' };
+      fs.mkdirSync(path.dirname(args.to), { recursive: true });
+      try { fs.renameSync(args.from, args.to); } catch { fs.copyFileSync(args.from, args.to); await shell.trashItem(args.from); }
+      return { ok: true, result: 'moved' };
+    }
+    if (name === 'trash') {
+      if (!(await assistAsk({ type: 'trash', path: args.path }))) return { ok: false, result: 'denied by user' };
+      await shell.trashItem(args.path); return { ok: true, result: 'trashed' };
+    }
+    return { ok: false, result: 'unknown tool' };
+  } catch (e) { return { ok: false, result: String((e && e.message) || e) }; }
+}
+function assistSafePath(k) { try { return app.getPath(k); } catch { return ''; } }
+function assistSystemPrompt() {
+  const a = settings.assistant || {};
+  return [
+    (a.rules || '').trim(),
+    `Platform: ${process.platform}.`,
+    `Useful folders — Home: ${assistSafePath('home')}; Downloads: ${assistSafePath('downloads')}; Desktop: ${assistSafePath('desktop')}; Documents: ${assistSafePath('documents')}.`,
+    'Use absolute paths in every tool call. Look with list_dir before changing anything. Each move/trash/make_dir is shown to the user to approve or deny. Finish with a short summary of what you did.',
+  ].filter(Boolean).join('\n');
+}
+ipcMain.on('assistant-run', async (_e, payload) => {
+  const a = settings.assistant || {};
+  const text = payload && String(payload.text || '').trim();
+  const history = (payload && Array.isArray(payload.history)) ? payload.history.filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') : [];
+  if (!text) return;
+  if (!a.baseUrl || !a.model) { broadcast('assistant-msg', { kind: 'error', text: 'Set the provider (base URL + model) in Settings → Assistant first.' }); return; }
+  const url = String(a.baseUrl).replace(/\/+$/, '') + '/chat/completions';
+  const messages = [{ role: 'system', content: assistSystemPrompt() }, ...history, { role: 'user', content: text }];
+  broadcast('assistant-msg', { kind: 'busy', on: true });
+  try {
+    for (let step = 0; step < ASSIST_MAX_STEPS; step++) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(a.apiKey ? { Authorization: `Bearer ${a.apiKey}` } : {}) },
+        body: JSON.stringify({ model: a.model, messages, tools: ASSIST_TOOLS, tool_choice: 'auto', stream: false }),
+      });
+      if (!res.ok) { broadcast('assistant-msg', { kind: 'error', text: `Provider error ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}` }); break; }
+      const data = await res.json();
+      const msg = data.choices && data.choices[0] && data.choices[0].message;
+      if (!msg) { broadcast('assistant-msg', { kind: 'error', text: 'Empty response from the model.' }); break; }
+      messages.push(msg);
+      const calls = msg.tool_calls || [];
+      if (!calls.length) { broadcast('assistant-msg', { kind: 'assistant', text: msg.content || '(no reply)' }); break; }
+      for (const c of calls) {
+        let args = {}; try { args = JSON.parse((c.function && c.function.arguments) || '{}'); } catch { /* bad args */ }
+        broadcast('assistant-msg', { kind: 'tool', name: c.function && c.function.name, args });
+        const r = await assistRunTool(c.function && c.function.name, args);
+        broadcast('assistant-msg', { kind: 'tool-result', name: c.function && c.function.name, ok: r.ok, result: typeof r.result === 'string' ? r.result : '' });
+        messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(r.result).slice(0, 4000) });
+      }
+      if (step === ASSIST_MAX_STEPS - 1) broadcast('assistant-msg', { kind: 'error', text: 'Reached the step limit — try a smaller request.' });
+    }
+  } catch (e) {
+    broadcast('assistant-msg', { kind: 'error', text: 'Could not reach the model: ' + String((e && e.message) || e) });
+  } finally {
+    broadcast('assistant-msg', { kind: 'busy', on: false });
+  }
 });
 
 ipcMain.handle('get-update', () => ({ ...update, current: app.getVersion(), packaged: app.isPackaged }));

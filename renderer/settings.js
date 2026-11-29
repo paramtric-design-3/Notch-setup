@@ -164,6 +164,20 @@ document.querySelectorAll('section:not(.nofold) > h2').forEach(h => {
   document.querySelectorAll('#theme button').forEach(b => b.onclick = () => save({ theme: b.dataset.v }));
   $('#login').onchange = e => save({ launchAtLogin: e.target.checked });
   if ($('#uninstall')) $('#uninstall').onclick = () => api.invoke('uninstall').catch(() => {});
+  // Assistant: OpenAI-compatible provider + editable rules, opens the chat window
+  (() => {
+    const url = $('#aiUrl'), key = $('#aiKey'), model = $('#aiModel'), rules = $('#aiRules'), saved = $('#aiSaved'), open = $('#aiOpen');
+    if (!url) return;
+    const a = S.assistant || {};
+    url.value = a.baseUrl || ''; key.value = a.apiKey || ''; model.value = a.model || ''; rules.value = a.rules || '';
+    let t;
+    const commit = () => {
+      save({ assistant: { baseUrl: url.value.trim(), apiKey: key.value, model: model.value.trim(), rules: rules.value } });
+      if (saved) { saved.classList.add('show'); clearTimeout(t); t = setTimeout(() => saved.classList.remove('show'), 1200); }
+    };
+    [url, key, model, rules].forEach(el => el.addEventListener('change', commit));
+    if (open) open.onclick = () => api.send('open-assistant');
+  })();
   // App reinstaller (winget): scan & save your apps, then reinstall the ticked ones on a fresh PC
   (() => {
     const scan = $('#appsScan'), list = $('#appsList'), install = $('#appsInstall'),

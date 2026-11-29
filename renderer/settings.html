@@ -215,6 +215,18 @@
 
 
   <section>
+    <h2>Assistant</h2>
+    <p class="note">An agent that helps organise your files. Works with any OpenAI-compatible endpoint — a free local model via Ollama (<code>http://localhost:11434/v1</code>) or a cloud key. It always asks before moving or deleting anything.</p>
+    <div class="row"><span class="grow">Base URL</span><input type="text" id="aiUrl" placeholder="http://localhost:11434/v1" style="flex:0 1 260px"></div>
+    <div class="row"><span class="grow">API key <span class="sub">(empty for local)</span></span><input type="password" id="aiKey" placeholder="sk-…" style="flex:0 1 260px"></div>
+    <div class="row"><span class="grow">Model</span><input type="text" id="aiModel" placeholder="e.g. llama3.1 or gpt-4o-mini" style="flex:0 1 260px"></div>
+    <div class="row stack"><span class="grow">Rules — how it should behave</span>
+      <textarea id="aiRules" rows="4" style="flex-basis:100%;width:100%;border-radius:12px;border:1px solid var(--glass-line);background:var(--glass);color:var(--text);padding:10px 13px;font:inherit;font-size:13px;resize:vertical;outline:none"></textarea>
+    </div>
+    <div class="row" style="margin-top:10px;gap:10px"><button class="btn primary" id="aiOpen">Open assistant</button><span class="saved" id="aiSaved">saved</span></div>
+  </section>
+
+  <section>
     <h2>Set up this PC</h2>
     <p class="note">Save the apps you have now, then reinstall them after a fresh Windows — untick anything you don't want. Uses Windows' own winget; only apps winget knows are included. Installing may show Windows admin prompts.</p>
     <div class="row" style="gap:8px;flex-wrap:wrap">
