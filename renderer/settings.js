@@ -25,10 +25,10 @@ function renderUpdate() {
 }
 function renderDisplays() {
   const sel = $('#display');
-  const opts = [['primary', 'Main screen'], ['mouse', 'Screen with the mouse'], ...DISPLAYS.map(d => [d.id, d.name])];
-  const cur = String(S.display || 'primary');
+  const opts = [['secondary', 'Second screen'], ['primary', 'Main screen'], ['mouse', 'Screen with the mouse'], ...DISPLAYS.map(d => [d.id, d.name])];
+  const cur = String(S.display || 'secondary');
   // only connected screens are listed; a remembered screen that's unplugged shows as Main screen
-  // (that's where WALL-E is meanwhile) and comes back by itself when it's plugged in again
+  // (that's where Notch is meanwhile) and comes back by itself when it's plugged in again
   sel.innerHTML = opts.map(([v, n]) => `<option value="${v}">${n.replace(/[<>&]/g, '')}</option>`).join('');
   sel.value = opts.some(o => o[0] === cur) ? cur : 'primary';
 }

@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS = {
   theme: 'dark',                // 'white' (EVE) | 'dark' (WALL-E)
   city: 'Amsterdam',
   launchAtLogin: false,
-  display: 'primary',          // 'primary' | 'mouse' | a display id
+  display: 'secondary',        // 'secondary' | 'primary' | 'mouse' | a display id
   displayLabel: '',             // remembered name, used if the id changes
   calendarUrl: '',              // ICS link (Outlook: Settings > Calendar > Shared calendars > Publish)
   messageApps: 'WhatsApp, Telegram, Signal, Teams, Discord, Messenger, Slack, Instagram, Phone Link, YourPhone, Mail, Outlook',
@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS = {
     model: '',
     rules: 'You are Notch, a careful, tidy assistant that helps organise files. Keep things neat and predictable. Explore with list_dir before you change anything, use absolute paths, and keep replies short.',
   },
-  schema: 2,
+  schema: 3,
   tiles: [
     { id: 'music', show: true, size: 3 },
     { id: 'weather', show: true, size: 2 },
@@ -80,6 +80,12 @@ function loadSettings() {
     if (!saved.schema || saved.schema < 2) {
       settings.peeks = { ...settings.peeks, apps: false };
       settings.schema = 2;
+      saveSettings();
+    }
+    // 1.86.0: second screen is the new default; move the old default along.
+    if (settings.schema < 3) {
+      if (settings.display === 'primary') settings.display = 'secondary';
+      settings.schema = 3;
       saveSettings();
     }
   } catch { /* first run */ }
@@ -142,8 +148,13 @@ function listDisplays() {
 
 function targetDisplay() {
   const all = screen.getAllDisplays();
-  const want = settings.display || 'primary';
+  const want = settings.display || 'secondary';
   if (want === 'mouse') return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  if (want === 'secondary') {
+    // First screen that isn't the main one, in the same order as Identify; main screen if there's only one.
+    const prim = screen.getPrimaryDisplay().id;
+    return all.find(d => d.id !== prim) || screen.getPrimaryDisplay();
+  }
   if (want !== 'primary') {
     const byId = all.find(d => String(d.id) === String(want));
     if (byId) return byId;
@@ -457,7 +468,8 @@ function buildTrayMenu() {
     }] : []),
     {
       label: 'Screen', submenu: [
-        { label: 'Main screen', type: 'radio', checked: (settings.display || 'primary') === 'primary', click: () => applySettings({ display: 'primary' }) },
+        { label: 'Second screen', type: 'radio', checked: (settings.display || 'secondary') === 'secondary', click: () => applySettings({ display: 'secondary' }) },
+        { label: 'Main screen', type: 'radio', checked: settings.display === 'primary', click: () => applySettings({ display: 'primary' }) },
         { label: 'Screen with the mouse', type: 'radio', checked: settings.display === 'mouse', click: () => applySettings({ display: 'mouse' }) },
         { type: 'separator' },
         ...listDisplays().map(d => ({
