@@ -8,7 +8,7 @@ A Dynamic Island for Windows. Notch is a black pill at the top-center of your sc
 2. Run it. It installs for your user only (no admin rights needed) and starts the app.
 3. The first time, Windows SmartScreen may say "Windows protected your PC" because the installer isn't signed by a publisher. Click **More info**, then **Run anyway**. Updates after that install without this warning.
 
-Notch appears at the top-center of your main screen (you can change which screen), and an icon appears in the system tray (you may need to open the tray's ^ arrow to see it). Notch is also in the Start menu.
+Notch appears at the top-center of your second screen, or of your main screen when only one is connected (you can change which screen), and an icon appears in the system tray (you may need to open the tray's ^ arrow to see it). Notch is also in the Start menu.
 
 - **Hover** Notch: it opens after a quarter second and closes when you move away.
 - **Click** it: it stays open. Click again to let it close.
@@ -19,7 +19,8 @@ Notch appears at the top-center of your main screen (you can change which screen
 
 Tray icon → **Screen**, or Settings → **Screen**:
 
-- **Main screen** (default): the screen Windows marks as your main display.
+- **Second screen** (default): the first screen that isn't your main display. With one screen connected, Notch uses the main screen, and it moves over by itself when a second screen is plugged in.
+- **Main screen**: the screen Windows marks as your main display.
 - **A specific screen**: pick it by name. If Windows renumbers your screens, Notch finds the same screen again by its name and resolution. If that screen is unplugged, Notch moves to the main screen until it's back.
 - **Screen with the mouse**: Notch moves to whichever screen your pointer is on (only while it's closed, so it never jumps away while you use it).
 - **Identify screens** shows a big number on each screen for a moment so you know which is which.
