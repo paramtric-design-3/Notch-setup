@@ -186,42 +186,65 @@ setInterval(() => {
   if (settings.display === 'mouse' && !islandOpen) placeIsland();
 }, 600);
 
-// Dragging the pill: it hangs from the pointer, and on release it glides to the top-center of the
+// Dragging the pill: it hangs from the pointer, and on release it springs to the top-center of the
 // screen it was dropped on. A drop on another screen is saved as the screen to use.
+// The island page asks for every step from its animation frames ('island-frame'), so the window moves
+// in step with the screen's refresh rate; the timers here are too coarse on Windows.
 let islandDrag = null;
-function moveIslandTo(cx, top) {   // cx: middle of the window
-  island.setBounds({ x: Math.round(cx - winSize.w / 2), y: Math.round(top), width: winSize.w, height: winSize.h });
-}
-function followPointer() {
-  if (!island || island.isDestroyed()) return;
+const DRAG_SPRING = 16;   // per second; higher settles faster (16: about half a second)
+// Critically damped spring: what's left after t seconds of a distance d with starting speed v.
+const springLeft = (d, v, t) => (d + (v + DRAG_SPRING * d) * t) * Math.exp(-DRAG_SPRING * t);
+
+function dragStep() {
+  const g = islandDrag;
+  if (!g) return;
+  if (!island || island.isDestroyed()) return endDrag();
+  const now = Date.now(), t = (now - g.since) / 1000;
   const p = screen.getCursorScreenPoint();
-  moveIslandTo(p.x, p.y - 13);   // 13: half the pill's height
-}
-async function dropIsland() {
-  if (!islandDrag || !islandDrag.timer) return;
-  clearInterval(islandDrag.timer); islandDrag.timer = null;
-  const p = screen.getCursorScreenPoint();
-  const d = screen.getDisplayNearestPoint(p);
-  const from = { x: p.x, y: p.y - 13 }, to = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y };
-  const start = Date.now(), MS = 220;
-  for (let t = 0; t < 1;) {
-    await new Promise(r => setTimeout(r, 16));
-    if (!island || island.isDestroyed()) { islandDrag = null; return; }
-    t = Math.min(1, (Date.now() - start) / MS);
-    const k = 1 - (1 - t) ** 3;
-    moveIslandTo(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
+  const goal = g.to || { x: p.x, y: p.y - 13 };   // 13: half the pill's height
+  const dx = springLeft(g.dx, g.vx, t), dy = springLeft(g.dy, g.vy, t);
+  const x = goal.x + dx, y = g.to ? Math.max(goal.y, goal.y + dy) : goal.y + dy;   // lands on the edge, not past it
+  const dt = (now - g.at) / 1000;
+  if (!g.to && dt > 0) {   // the pointer's speed, smoothed: letting go carries on with it
+    const k = Math.min(1, dt / 0.05);
+    g.sx += ((x - g.x) / dt - g.sx) * k; g.sy += ((y - g.y) / dt - g.sy) * k;
   }
-  islandDrag = null;
-  const connected = screen.getAllDisplays().some(x => x.id === d.id);
-  if (connected && settings.display !== 'mouse' && d.id !== targetDisplay().id) applySettings({ display: String(d.id) });   // places it too
-  else placeIsland(true);
+  g.x = x; g.y = y; g.at = now;
+  const b = { x: Math.round(x - winSize.w / 2), y: Math.round(y), width: winSize.w, height: winSize.h };
+  const key = Object.values(b).join();
+  if (key !== g.key) { g.key = key; island.setBounds(b); }
+  if (g.to && (t > 0.8 || (t > 0.15 && Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5))) endDrag();
 }
-ipcMain.handle('island-drag', (_e, on) => {
-  if (!on) return dropIsland();
+function startDrag() {
   if (islandDrag || !island || island.isDestroyed()) return;
-  islandDrag = { timer: setInterval(followPointer, 16) };
-  followPointer();
-});
+  const b = island.getBounds(), p = screen.getCursorScreenPoint(), now = Date.now();
+  const x = b.x + b.width / 2, y = b.y;
+  // starts where the island is and swings to the pointer
+  islandDrag = { x, y, dx: x - p.x, dy: y - (p.y - 13), vx: 0, vy: 0, sx: 0, sy: 0, since: now, at: now, to: null, size: null, key: '' };
+  islandDrag.timer = setInterval(() => { if (islandDrag && Date.now() - islandDrag.at > 60) dragStep(); }, 50);   // only in case the page's frames stall
+}
+function dropIsland() {
+  const g = islandDrag;
+  if (!g || g.to) return;
+  dragStep();
+  const now = Date.now(), d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const cap = v => Math.max(-2500, Math.min(2500, v));
+  g.display = d.id;
+  g.to = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y };
+  Object.assign(g, { dx: g.x - g.to.x, dy: g.y - g.to.y, vx: cap(g.sx), vy: cap(g.sy), since: now });
+  return new Promise(done => { g.done = done; });
+}
+function endDrag() {
+  const g = islandDrag;
+  clearInterval(g.timer); islandDrag = null;
+  if (g.size) winSize = g.size;
+  const connected = screen.getAllDisplays().some(x => x.id === g.display);
+  if (connected && settings.display !== 'mouse' && g.display !== targetDisplay().id) applySettings({ display: String(g.display) });   // places it too
+  else placeIsland(true);
+  if (g.done) g.done();
+}
+ipcMain.handle('island-drag', (_e, on) => on ? startDrag() : dropIsland());
+ipcMain.on('island-frame', dragStep);
 
 let identifyWins = [];
 function identifyScreens() {
@@ -1097,9 +1120,13 @@ ipcMain.on('island-size', (_e, size) => {
   if (!island || island.isDestroyed() || !size) return;
   const w = Math.max(60, Math.min(2000, Math.round(size.w / 2) * 2));   // even width keeps it centred on the pixel
   const h = Math.max(20, Math.min(1000, Math.round(size.h)));
+  if (islandDrag) {   // grow now, shrink after landing: a resize in mid-air makes the pill blink
+    islandDrag.size = { w, h };
+    winSize = { w: Math.max(w, winSize.w), h: Math.max(h, winSize.h) };
+    return;
+  }
   if (w === winSize.w && h === winSize.h) return;
   winSize = { w, h };
-  if (islandDrag) return;   // the drag places the window itself
   const d = screen.getAllDisplays().find(x => x.id === placedOn) || targetDisplay();
   island.setBounds(islandBounds(d));
 });

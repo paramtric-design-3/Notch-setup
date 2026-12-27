@@ -112,14 +112,14 @@ svg { display: block; width: 100%; height: 100%; }
 /* concave "ears" that blend the top edge into the screen edge */
 .ear {
   position: absolute; top: 0; width: var(--ear); height: var(--ear);
-  background: var(--ib); transition: background-color .25s var(--ease);
+  background: var(--ib); transition: background-color .25s var(--ease), opacity .2s var(--ease);
 }
 .ear-l { left: calc(-1 * var(--ear)); -webkit-mask: radial-gradient(circle at 0 100%, transparent calc(var(--ear) - .5px), #000 var(--ear)); }
 .ear-r { right: calc(-1 * var(--ear)); -webkit-mask: radial-gradient(circle at 100% 100%, transparent calc(var(--ear) - .5px), #000 var(--ear)); }
 
 /* dragged to another screen: a loose capsule until it's back at the top edge */
 .moving #island { border-radius: 15px; cursor: grabbing; }
-.moving .ear { visibility: hidden; }
+.moving .ear { opacity: 0; }
 
 /* the notch band always stays black */
 .band { position: absolute; top: 0; left: 0; right: 0; height: var(--notch-h); }

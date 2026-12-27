@@ -154,6 +154,7 @@ island.addEventListener('pointerdown', e => {
   if (e.target.closest('button, pre, a, input, [draggable="true"]')) return;
   if (e.target.closest('.shlist') && e.target.clientHeight && e.offsetY > e.target.clientHeight) return;   // on the shelf's scrollbar
   press = { x: e.screenX, y: e.screenY, id: e.pointerId };
+  clearTimeout(hoverTimer);                      // don't open under a pill that's about to be pulled; a click still opens it
 });
 window.addEventListener('pointermove', e => {
   if (!press) return;
@@ -164,13 +165,22 @@ window.addEventListener('pointermove', e => {
   document.body.classList.add('moving');
   clearTimeout(hoverTimer); clearTimeout(leaveTimer);
   api.invoke('island-drag', true);
+  requestAnimationFrame(moveFrame);
   settle();
 });
+// One window step per screen refresh, from the first pull until it has landed.
+function moveFrame() {
+  if (!moving) return;
+  api.send('island-frame');
+  requestAnimationFrame(moveFrame);
+}
 async function endMove() {
   if (!press) return;
   press = null;
   if (!moving) return;
+  const dock = setTimeout(() => document.body.classList.remove('moving'), 200);   // the corners square off while it lands
   await api.invoke('island-drag', false).catch(() => {});
+  clearTimeout(dock);
   moving = false; hovering = false;              // the next pointer report says whether you're over it
   document.body.classList.remove('moving');
   settle();
