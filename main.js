@@ -172,7 +172,7 @@ function islandBounds(d = targetDisplay()) {
 }
 
 function placeIsland(force = false) {
-  if (!island || island.isDestroyed()) return;
+  if (!island || island.isDestroyed() || islandDrag) return;
   const d = targetDisplay();
   if (!force && placedOn === d.id) return;
   placedOn = d.id;
@@ -185,6 +185,43 @@ function placeIsland(force = false) {
 setInterval(() => {
   if (settings.display === 'mouse' && !islandOpen) placeIsland();
 }, 600);
+
+// Dragging the pill: it hangs from the pointer, and on release it glides to the top-center of the
+// screen it was dropped on. A drop on another screen is saved as the screen to use.
+let islandDrag = null;
+function moveIslandTo(cx, top) {   // cx: middle of the window
+  island.setBounds({ x: Math.round(cx - winSize.w / 2), y: Math.round(top), width: winSize.w, height: winSize.h });
+}
+function followPointer() {
+  if (!island || island.isDestroyed()) return;
+  const p = screen.getCursorScreenPoint();
+  moveIslandTo(p.x, p.y - 13);   // 13: half the pill's height
+}
+async function dropIsland() {
+  if (!islandDrag || !islandDrag.timer) return;
+  clearInterval(islandDrag.timer); islandDrag.timer = null;
+  const p = screen.getCursorScreenPoint();
+  const d = screen.getDisplayNearestPoint(p);
+  const from = { x: p.x, y: p.y - 13 }, to = { x: d.bounds.x + d.bounds.width / 2, y: d.bounds.y };
+  const start = Date.now(), MS = 220;
+  for (let t = 0; t < 1;) {
+    await new Promise(r => setTimeout(r, 16));
+    if (!island || island.isDestroyed()) { islandDrag = null; return; }
+    t = Math.min(1, (Date.now() - start) / MS);
+    const k = 1 - (1 - t) ** 3;
+    moveIslandTo(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
+  }
+  islandDrag = null;
+  const connected = screen.getAllDisplays().some(x => x.id === d.id);
+  if (connected && settings.display !== 'mouse' && d.id !== targetDisplay().id) applySettings({ display: String(d.id) });   // places it too
+  else placeIsland(true);
+}
+ipcMain.handle('island-drag', (_e, on) => {
+  if (!on) return dropIsland();
+  if (islandDrag || !island || island.isDestroyed()) return;
+  islandDrag = { timer: setInterval(followPointer, 16) };
+  followPointer();
+});
 
 let identifyWins = [];
 function identifyScreens() {
@@ -1042,7 +1079,7 @@ function waitForIdleThenInstall() {
     if (update.state !== 'ready') { clearInterval(idleWatch); return; }
     // Install as soon as the notch is closed: the restart takes a few seconds and
     // waiting for an idle minute meant updates sat there while you worked.
-    if (islandOpen) return;
+    if (islandOpen || islandDrag) return;
     clearInterval(idleWatch);
     toIsland('peek', { kind: 'update', title: `Updating to ${update.version}`, sub: 'Back in a few seconds', ms: 2500 });
     setTimeout(installUpdate, 2500);
@@ -1062,6 +1099,7 @@ ipcMain.on('island-size', (_e, size) => {
   const h = Math.max(20, Math.min(1000, Math.round(size.h)));
   if (w === winSize.w && h === winSize.h) return;
   winSize = { w, h };
+  if (islandDrag) return;   // the drag places the window itself
   const d = screen.getAllDisplays().find(x => x.id === placedOn) || targetDisplay();
   island.setBounds(islandBounds(d));
 });

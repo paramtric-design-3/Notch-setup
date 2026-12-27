@@ -12,12 +12,15 @@ Notch appears at the top-center of your second screen, or of your main screen wh
 
 - **Hover** Notch: it opens after a quarter second and closes when you move away.
 - **Click** it: it stays open. Click again to let it close.
+- **Drag** it to another screen: it moves to the top-center of the screen you drop it on.
 - **Right-click** it, or click the tray icon: settings.
 - **Tray menu**: show or hide tiles, which screen, theme, weather city, launch at login, quit.
 
 ### Which screen
 
-Tray icon → **Screen**, or Settings → **Screen**:
+Drag Notch to the screen you want and let go. It snaps to the top-center there and remembers that screen. Grab the pill, or an empty part of the open panel. With **Screen with the mouse** on, dragging doesn't change the setting, because Notch already follows the pointer.
+
+Or pick one: tray icon → **Screen**, or Settings → **Screen**:
 
 - **Second screen** (default): the first screen that isn't your main display. With one screen connected, Notch uses the main screen, and it moves over by itself when a second screen is plugged in.
 - **Main screen**: the screen Windows marks as your main display.

@@ -47,9 +47,11 @@ function wantCompact() {
 }
 
 let lastOpenSent = null;
+let moving = false;     // being dragged to another screen
 let csShownOnce = false;
 let csPinned = false;   // the pin was set by champ select, not by you
 function setState(next) {
+  if (moving) next = wantCompact() ? 'compact' : 'rest';   // stays a pill while you drag it to another screen
   state = next;
   island.className = 's-' + next;
   if (next !== 'open') D.outPicker = false;
@@ -140,6 +142,43 @@ api.on('outside-click', () => {
   if (!hovering && state === 'open') settle();
 });
 island.addEventListener('contextmenu', e => { e.preventDefault(); api.send('open-settings'); });
+
+// ------------------------------------------------------------------ drag to another screen
+// Press anywhere that isn't a control and pull: it closes to the pill and follows the pointer. The main
+// process moves the window; letting go puts it at the top-center of the screen it's on.
+const DRAG_START = 8;     // px before a press counts as a drag, so clicks still work
+let press = null;         // where the button went down
+island.addEventListener('pointerdown', e => {
+  press = null;
+  if (moving || e.button !== 0 || e.pointerType === 'touch') return;
+  if (e.target.closest('button, pre, a, input, [draggable="true"]')) return;
+  if (e.target.closest('.shlist') && e.target.clientHeight && e.offsetY > e.target.clientHeight) return;   // on the shelf's scrollbar
+  press = { x: e.screenX, y: e.screenY, id: e.pointerId };
+});
+window.addEventListener('pointermove', e => {
+  if (!press) return;
+  if (!(e.buttons & 1)) return endMove();        // the release was missed
+  if (moving || Math.hypot(e.screenX - press.x, e.screenY - press.y) < DRAG_START) return;
+  moving = true;
+  try { island.setPointerCapture(press.id); } catch { /* the window still gets the moves */ }
+  document.body.classList.add('moving');
+  clearTimeout(hoverTimer); clearTimeout(leaveTimer);
+  api.invoke('island-drag', true);
+  settle();
+});
+async function endMove() {
+  if (!press) return;
+  press = null;
+  if (!moving) return;
+  await api.invoke('island-drag', false).catch(() => {});
+  moving = false; hovering = false;              // the next pointer report says whether you're over it
+  document.body.classList.remove('moving');
+  settle();
+}
+for (const ev of ['pointerup', 'pointercancel']) window.addEventListener(ev, endMove);
+island.addEventListener('lostpointercapture', endMove);
+document.addEventListener('dragstart', e => { if (press) e.preventDefault(); });   // pictures would start their own drag
+document.addEventListener('click', e => { if (moving) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);   // letting go isn't a click
 
 // ------------------------------------------------------------------ helpers
 const fmtTime = ms => { if (!(ms >= 0)) return '0:00'; const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
